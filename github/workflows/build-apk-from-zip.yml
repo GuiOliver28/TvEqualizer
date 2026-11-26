@@ -1,0 +1,73 @@
+name: Build APK a partir do ZIP
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o repositório
+        uses: actions/checkout@v4
+
+      - name: Descompactar o ZIP do projeto
+        run: |
+          set -e
+          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "::error::Nenhum arquivo .zip na raiz do repositório. Envie o TvEqualizer.zip."
+            exit 1
+          fi
+          echo "Usando: $ZIP"
+          mkdir -p _projeto
+          unzip -q -o "$ZIP" -d _projeto
+          SETTINGS=$(find _projeto \( -name 'settings.gradle.kts' -o -name 'settings.gradle' \) -not -path '*/__MACOSX/*' | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::Não achei settings.gradle(.kts) dentro do ZIP."
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+          echo "Projeto em: $(dirname "$SETTINGS")"
+
+      - name: Instalar o JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Configurar o Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Compilar o APK (debug)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --stacktrace
+
+      - name: Separar o APK
+        run: |
+          APK=$(find "$PROJECT_DIR" -path '*outputs/apk/debug/*.apk' | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "::error::APK não encontrado depois da compilação."
+            exit 1
+          fi
+          cp "$APK" TvEqualizer-debug.apk
+
+      - name: Guardar o APK (aba Actions > Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: TvEqualizer-debug-apk
+          path: TvEqualizer-debug.apk
+          if-no-files-found: error
+
+      - name: Anexar ao Release (somente em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: TvEqualizer-debug.apk
